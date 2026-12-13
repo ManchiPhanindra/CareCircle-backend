@@ -1,0 +1,402 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum FamilyRole {
+  OWNER
+  CAREGIVER
+  VIEWER
+}
+
+enum MedicineStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  DISCONTINUED
+  CANCELLED
+}
+
+enum ScheduleRecurrence {
+  DAILY
+  WEEKDAYS
+  CUSTOM_DAYS
+}
+
+enum DoseStatus {
+  UPCOMING
+  TAKEN
+  SKIPPED
+  MISSED
+  UNCONFIRMED
+  CANCELLED
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum VitalType {
+  BLOOD_PRESSURE
+  BLOOD_GLUCOSE
+  HEART_RATE
+  WEIGHT
+  TEMPERATURE
+  SPO2
+  OTHER
+}
+
+enum NotificationType {
+  UPCOMING_DOSE_REMINDER
+  MISSED_CONFIRMATION_ALERT
+  FAMILY_ALERT
+  REFILL_REMINDER
+  APPOINTMENT_REMINDER
+}
+
+enum NotificationChannel {
+  EMAIL
+  IN_APP
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum AuditActorType {
+  USER
+  PARENT_TOKEN
+  MCP_SERVICE
+  SYSTEM
+}
+
+model User {
+  id                         String   @id @default(cuid())
+  clerkUserId                String   @unique
+  email                      String   @unique
+  firstName                  String?
+  lastName                   String?
+  phone                      String?
+  timezone                   String   @default("UTC")
+  emailNotificationsEnabled  Boolean  @default(true)
+  missedDoseAlertsEnabled    Boolean  @default(true)
+  refillAlertsEnabled        Boolean  @default(true)
+  appointmentAlertsEnabled   Boolean  @default(true)
+  createdAt                  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime @updatedAt @db.Timestamptz(3)
+
+  ownedPeople         Person[]             @relation("PersonOwner")
+  memberships         FamilyMembership[]
+  notifications       Notification[]       @relation("NotificationRecipientUser")
+  auditLogs           AuditLog[]           @relation("AuditActorUser")
+  createdParentTokens ParentAccessToken[]  @relation("ParentTokenCreator")
+
+  @@index([clerkUserId])
+}
+
+model Person {
+  id                       String    @id @default(cuid())
+  ownerId                  String
+  fullName                 String
+  preferredName            String?
+  relationship             String?
+  dateOfBirth              DateTime? @db.Date
+  timezone                 String    @default("UTC")
+  confirmationGraceMinutes Int       @default(30)
+  notes                    String?
+  archivedAt               DateTime? @db.Timestamptz(3)
+  createdAt                DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime  @updatedAt @db.Timestamptz(3)
+
+  owner              User                @relation("PersonOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  memberships        FamilyMembership[]
+  contacts           FamilyContact[]
+  medicines          Medicine[]
+  doseLogs           DoseLog[]
+  appointments       Appointment[]
+  vitalRecords       VitalRecord[]
+  notifications      Notification[]
+  refillTrackings    RefillTracking[]
+  parentAccessTokens ParentAccessToken[]
+  auditLogs          AuditLog[]
+
+  @@index([ownerId])
+  @@index([archivedAt])
+}
+
+model FamilyMembership {
+  id                 String     @id @default(cuid())
+  personId           String
+  userId             String
+  role               FamilyRole @default(CAREGIVER)
+  canManageMedicines Boolean    @default(true)
+  canManageContacts  Boolean    @default(false)
+  canReceiveAlerts   Boolean    @default(true)
+  createdAt          DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime   @updatedAt @db.Timestamptz(3)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, userId])
+  @@index([userId])
+  @@index([personId])
+}
+
+model FamilyContact {
+  id                         String     @id @default(cuid())
+  personId                   String
+  name                       String
+  relationship               String?
+  email                      String?
+  phone                      String?
+  role                       FamilyRole @default(CAREGIVER)
+  receiveMissedDoseAlerts    Boolean    @default(true)
+  receiveRefillAlerts        Boolean    @default(true)
+  receiveAppointmentAlerts   Boolean    @default(true)
+  isPrimary                  Boolean    @default(false)
+  createdAt                  DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt                  DateTime   @updatedAt @db.Timestamptz(3)
+
+  person        Person         @relation(fields: [personId], references: [id], onDelete: Cascade)
+  notifications Notification[] @relation("NotificationRecipientContact")
+
+  @@index([personId])
+  @@index([email])
+}
+
+model Medicine {
+  id               String         @id @default(cuid())
+  personId         String
+  createdByUserId  String?
+  name             String
+  prescribedDose   String
+  instructions     String?
+  form             String?
+  status           MedicineStatus @default(ACTIVE)
+  isVerified       Boolean        @default(true)
+  verifiedAt       DateTime?      @db.Timestamptz(3)
+  verifiedByUserId String?
+  source           String         @default("MANUAL")
+  discontinuedAt   DateTime?      @db.Timestamptz(3)
+  createdAt        DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @db.Timestamptz(3)
+
+  person          Person             @relation(fields: [personId], references: [id], onDelete: Cascade)
+  schedules       MedicineSchedule[]
+  doseLogs        DoseLog[]
+  refillTrackings RefillTracking[]
+
+  @@index([personId])
+  @@index([personId, status])
+}
+
+model MedicineSchedule {
+  id                       String             @id @default(cuid())
+  medicineId               String
+  times                    String[]
+  daysOfWeek               Int[]
+  recurrenceType           ScheduleRecurrence @default(DAILY)
+  startDate                DateTime           @db.Date
+  endDate                  DateTime?          @db.Date
+  durationDays             Int?
+  confirmationGraceMinutes Int?
+  isActive                 Boolean            @default(true)
+  supersededAt             DateTime?          @db.Timestamptz(3)
+  createdAt                DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt                DateTime           @updatedAt @db.Timestamptz(3)
+
+  medicine Medicine  @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  doseLogs DoseLog[]
+
+  @@index([medicineId])
+  @@index([medicineId, isActive])
+}
+
+model DoseLog {
+  id                     String     @id @default(cuid())
+  personId               String
+  medicineId             String
+  scheduleId             String?
+  medicineNameSnapshot   String
+  prescribedDoseSnapshot String
+  instructionsSnapshot   String?
+  timezoneSnapshot       String
+  scheduledLocalDate     String
+  scheduledLocalTime     String
+  scheduledAt            DateTime   @db.Timestamptz(3)
+  confirmationDeadlineAt DateTime   @db.Timestamptz(3)
+  status                 DoseStatus @default(UPCOMING)
+  confirmedAt            DateTime?  @db.Timestamptz(3)
+  skippedAt              DateTime?  @db.Timestamptz(3)
+  missedDetectedAt       DateTime?  @db.Timestamptz(3)
+  confirmedByType        String?
+  confirmedById          String?
+  note                   String?
+  createdAt              DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime   @updatedAt @db.Timestamptz(3)
+
+  person        Person            @relation(fields: [personId], references: [id], onDelete: Cascade)
+  medicine      Medicine          @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  schedule      MedicineSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  notifications Notification[]
+
+  @@unique([scheduleId, scheduledLocalDate, scheduledLocalTime])
+  @@index([personId, scheduledAt])
+  @@index([personId, status, scheduledAt])
+  @@index([status, confirmationDeadlineAt])
+  @@index([medicineId, scheduledAt])
+}
+
+model Appointment {
+  id              String            @id @default(cuid())
+  personId        String
+  createdByUserId String?
+  title           String
+  doctorName      String?
+  specialty       String?
+  location        String?
+  scheduledAt     DateTime          @db.Timestamptz(3)
+  timezone        String            @default("UTC")
+  notes           String?
+  status          AppointmentStatus @default(SCHEDULED)
+  reminderSentAt  DateTime?         @db.Timestamptz(3)
+  createdAt       DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @db.Timestamptz(3)
+
+  person        Person         @relation(fields: [personId], references: [id], onDelete: Cascade)
+  notifications Notification[]
+
+  @@index([personId, scheduledAt])
+  @@index([status, scheduledAt])
+}
+
+model VitalRecord {
+  id               String    @id @default(cuid())
+  personId         String
+  recordedByUserId String?
+  type             VitalType
+  valueText        String
+  numericValue     Float?
+  secondaryValue   Float?
+  unit             String
+  recordedAt       DateTime  @db.Timestamptz(3)
+  timezone         String    @default("UTC")
+  notes            String?
+  source           String    @default("MANUAL")
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@index([personId, recordedAt])
+  @@index([personId, type, recordedAt])
+}
+
+model Notification {
+  id                 String                     @id @default(cuid())
+  personId           String
+  recipientUserId    String?
+  recipientContactId String?
+  recipientEmail     String?
+  type               NotificationType
+  channel            NotificationChannel        @default(EMAIL)
+  status             NotificationDeliveryStatus @default(PENDING)
+  subject            String
+  bodySummary        String
+  idempotencyKey     String                     @unique
+  providerMessageId  String?
+  errorMessage       String?
+  attempts           Int                        @default(0)
+  sentAt             DateTime?                  @db.Timestamptz(3)
+  doseLogId          String?
+  appointmentId      String?
+  refillTrackingId   String?
+  createdAt          DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime                   @updatedAt @db.Timestamptz(3)
+
+  person           Person          @relation(fields: [personId], references: [id], onDelete: Cascade)
+  recipientUser    User?           @relation("NotificationRecipientUser", fields: [recipientUserId], references: [id], onDelete: SetNull)
+  recipientContact FamilyContact?  @relation("NotificationRecipientContact", fields: [recipientContactId], references: [id], onDelete: SetNull)
+  doseLog          DoseLog?        @relation(fields: [doseLogId], references: [id], onDelete: SetNull)
+  appointment      Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  refillTracking   RefillTracking? @relation(fields: [refillTrackingId], references: [id], onDelete: SetNull)
+
+  @@index([personId, createdAt])
+  @@index([status, type])
+  @@index([doseLogId])
+}
+
+model RefillTracking {
+  id                      String    @id @default(cuid())
+  medicineId              String
+  personId                String
+  quantityRemaining       Float
+  unit                    String    @default("units")
+  lowStockThreshold       Float     @default(5)
+  prescriptionRefillsLeft Int?
+  lastRefilledAt          DateTime? @db.Timestamptz(3)
+  nextRefillDueAt         DateTime? @db.Timestamptz(3)
+  lowStockAlertSentAt     DateTime? @db.Timestamptz(3)
+  notes                   String?
+  createdAt               DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime  @updatedAt @db.Timestamptz(3)
+
+  medicine      Medicine       @relation(fields: [medicineId], references: [id], onDelete: Cascade)
+  person        Person         @relation(fields: [personId], references: [id], onDelete: Cascade)
+  notifications Notification[]
+
+  @@index([medicineId])
+  @@index([personId, quantityRemaining])
+}
+
+model ParentAccessToken {
+  id              String    @id @default(cuid())
+  personId        String
+  createdByUserId String
+  label           String?
+  tokenHash       String    @unique
+  scopes          String[]
+  expiresAt       DateTime  @db.Timestamptz(3)
+  revokedAt       DateTime? @db.Timestamptz(3)
+  lastUsedAt      DateTime? @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+
+  person    Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  createdBy User   @relation("ParentTokenCreator", fields: [createdByUserId], references: [id], onDelete: Cascade)
+
+  @@index([personId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id              String         @id @default(cuid())
+  actorUserId     String?
+  actorType       AuditActorType @default(USER)
+  actorIdentifier String?
+  personId        String?
+  entityType      String
+  entityId        String
+  action          String
+  metadata        Json?
+  ipAddress       String?
+  userAgent       String?
+  requestId       String?
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+
+  actorUser User?   @relation("AuditActorUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  person    Person? @relation(fields: [personId], references: [id], onDelete: SetNull)
+
+  @@index([personId, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+}
