@@ -89,6 +89,18 @@ export function createApp() {
     });
   };
 
+  app.get("/", (_req, res) => {
+    sendSuccess(res, {
+      service: "carecircle-backend",
+      status: "running",
+      health: "/health",
+      docs: "/api/docs",
+      apiBase: "/api/v1",
+      environment: env.NODE_ENV,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   app.get("/health", healthHandler);
   app.get("/api/v1/health", healthHandler);
 
