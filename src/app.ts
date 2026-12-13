@@ -38,10 +38,18 @@ export function createApp() {
   );
 
   const allowedOrigins = getCorsOrigins();
+  const isAllowedCareCircleVercelOrigin = (origin: string) =>
+    /^https:\/\/care-circle-frontend(-[a-z0-9-]+)?\.vercel\.app$/i.test(origin);
+
   app.use(
     cors({
       origin: (origin, callback) => {
-        if (!origin || allowedOrigins.includes(origin) || env.NODE_ENV === "test") {
+        if (
+          !origin ||
+          allowedOrigins.includes(origin) ||
+          isAllowedCareCircleVercelOrigin(origin) ||
+          env.NODE_ENV === "test"
+        ) {
           callback(null, true);
           return;
         }
